@@ -402,7 +402,7 @@ html[data-theme=mono] table.t td.ed input.cell,html[data-theme=mono] table.t tex
 <script>// 테마는 모노로 고정
 document.documentElement.dataset.theme='mono';try{localStorage.removeItem('fr_theme');}catch(e){}
 const isPhone=()=>Math.min(innerWidth,(window.screen&&screen.width)||innerWidth)<=700; // 넓은 표가 그려지는 순간 innerWidth가 잠깐 커지는 기기가 있어 화면 크기도 함께 본다
-const APP_VER='38'; // 빌드할 때 sw.js의 캐시 번호와 같은 숫자로 채워짐
+const APP_VER='39'; // 빌드할 때 sw.js의 캐시 번호와 같은 숫자로 채워짐
 'use strict';
 const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -570,6 +570,8 @@ const FB={app:null,auth:null,fs:null,cfg:null,
     un=this.fs.doc('users/'+u.uid).onSnapshot(s=>{const d=this.data(s);
       if(!d){if(this._boot)return;DB.me=null;cb(null,'계정 정보가 없습니다. 관리자에게 문의하세요.');this.auth.signOut();return;}
       if(d.active===false){DB.me=null;cb(null,'사용 중지된 계정입니다.');this.auth.signOut();return;}
+      // 꽃밥워크 외부(거래처) 계정은 업무일지를 쓸 수 없음
+      if(d.role==='guest'){DB.me=null;cb(null,'외부(거래처) 계정은 업무일지를 사용할 수 없습니다. 꽃밥워크에서 로그인해 주세요.');this.auth.signOut();return;}
       const first=!DB.me||DB.me.uid!==u.uid||DB.me.role!==d.role||DB.me.storeId!==d.storeId||DB.me.mustChangePw!==d.mustChangePw;
       DB.me={uid:u.uid,...d};if(first)cb(DB.me);},e=>{console.error(e);cb(null,'계정 정보를 읽을 수 없습니다.');});});},
   email(key,ver){return 'u'+key+'.'+ver+EMAIL_DOMAIN;},
@@ -706,7 +708,7 @@ function renderMain(){clearAll();
     $('#mPw',m).onclick=()=>{close();pwForm(false);};$('#mOut',m).onclick=()=>{close();DB.logout();};
     $('#mUpd',m).onclick=async()=>{await Saver.flush(true);toast('최신 버전을 확인하는 중입니다…');try{if(window.caches){const ks=await caches.keys();await Promise.all(ks.map(k=>caches.delete(k)));}if(navigator.serviceWorker){const rs=await navigator.serviceWorker.getRegistrations();await Promise.all(rs.map(r=>r.update().catch(()=>{})));}}catch(e){}location.reload();};
     $('#mInst',m).onclick=()=>{close();modal(`<h2>앱으로 설치</h2><div style="line-height:1.8">아이폰: 사파리로 접속 → 아래 공유 버튼 → 홈 화면에 추가<br>갤럭시: 크롬으로 접속 → 오른쪽 위 점 세 개 → 앱 설치(또는 홈 화면에 추가)<br>PC 크롬: 주소창 오른쪽의 설치 아이콘</div><div class="row"><button class="btn" data-close>확인</button></div>`);};});
-  _unsubs.push(DB.watchColl('users',m=>{USERS=m;if(S.store==='_admin'&&S.admTab==='org'&&!$('.modal'))renderView();}));
+  _unsubs.push(DB.watchColl('users',m=>{USERS=Object.fromEntries(Object.entries(m).filter(([,u])=>u&&u.role!=='guest')); /* 꽃밥워크 외부 계정은 업무일지 명단에서 뺌 */if(S.store==='_admin'&&S.admTab==='org'&&!$('.modal'))renderView();}));
   let first=stores.length,shown=false;const go=()=>{renderTabs();if(!shown){shown=true;renderView();}};
   stores.forEach(sid=>_unsubs.push(DB.watch('stores/'+sid,d=>{const was=JSON.stringify(CFG[sid]);CFG[sid]=d||{};if(first>0){first--;if(first===0)go();}else if(was!==JSON.stringify(CFG[sid])){renderTabs();if(!S.edit&&!$('.modal'))renderView();}})));
   if(!stores.length)go();
