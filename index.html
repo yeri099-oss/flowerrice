@@ -402,7 +402,7 @@ html[data-theme=mono] table.t td.ed input.cell,html[data-theme=mono] table.t tex
 <script>// 테마는 모노로 고정
 document.documentElement.dataset.theme='mono';try{localStorage.removeItem('fr_theme');}catch(e){}
 const isPhone=()=>Math.min(innerWidth,(window.screen&&screen.width)||innerWidth)<=700; // 넓은 표가 그려지는 순간 innerWidth가 잠깐 커지는 기기가 있어 화면 크기도 함께 본다
-const APP_VER='37'; // 빌드할 때 sw.js의 캐시 번호와 같은 숫자로 채워짐
+const APP_VER='38'; // 빌드할 때 sw.js의 캐시 번호와 같은 숫자로 채워짐
 'use strict';
 const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -1041,7 +1041,7 @@ function itemAt(it,ym){const r={...it};const v=it.v||{};Object.keys(v).sort().fo
 function itemsAt(cfg,ym,withEnded){return Object.entries((cfg&&cfg.items)||{}).filter(([,it])=>!it.off&&(!it.start||it.start<=ym)&&(withEnded||!it.end||it.end>=ym)).map(([id,it])=>({id,...itemAt(it,ym)})).sort((a,b)=>(a.o||0)-(b.o||0));}
 // 분류 이름에 쉼표가 있으면 한 줄에 하나씩 보여 준다
 const catHtml=n=>String(n||'').split(/\s*,\s*/).filter(Boolean).map(esc).join(',<br>');
-const STORE_KINDS={pida:['liquor'],bojagi:['inv'],market:['inv']};
+const STORE_KINDS={pida:['liquor','inv'],bojagi:['inv'],market:['inv']};
 const DEMO_STOCK={liquor:{cats:[{id:'c1',name:'막걸리'},{id:'c2',name:'수제맥주'}],items:{a1:{name:'해창6도',cat:'c1',o:1},a2:{name:'해창9도',cat:'c1',o:2},a3:{name:'희양산',cat:'c1',o:3},a4:{name:'가들바이젠',cat:'c2',o:4}}},
   inv:{cats:[{id:'c1',name:'네니아'},{id:'c2',name:'우리농'}],items:{a1:{name:'사과즙',cat:'c1',spec:'100ml',price:550,vat:55,o:1},a2:{name:'조청',cat:'c1',spec:'3kg',price:16910,vat:1691,o:2},a3:{name:'콩나물',cat:'c2',spec:'1kg',price:3050,vat:0,o:3}}}};
 const Stock={
@@ -1464,6 +1464,38 @@ const XLI={
         if(en!=null){ch['count/'+id]=en;const use=Math.round((num(cr)+inn-en)*100)/100;if(use>0)ch[`d/${last}/${id}/use`]=use;}}});
     docs['inv_'+ym]={...(docs['inv_'+ym]||{}),...ch};
     return{patch,docs,memo,info:`품목 ${Object.keys(cfg.items||{}).length}개 (새 품목 ${patch.newItems||0}개, 새 분류 ${patch.newCats||0}개), 매입 기록 ${recs}건${memo?`, 거래처 메모 ${memo.length}건`:''}. 엑셀의 사용 수량은 날짜별 기록이 없어 월말(${+last}일) 하루에 모아서 넣습니다.`};},
+  // 꽃밥에피다 재고조사표: 날짜 칸 없이 '전월 재고 · 매입 · 사용(파손) · 재고'가 한 달 합계로 된 양식
+  // 날짜가 없는 한 달 매입은 1일에, 사용은 월말에 모아서 넣는다 (엑셀처럼 빈 재고 칸은 0으로 계산)
+  invMonth(sheets,ym,cfg){const patch={},ch={},last=pad(daysIn(ym));let recs=0;const N=v=>XL.n(v);
+    sheets.forEach(sh=>{const g=sh.grid;if(!g||!g.length)return;if(this.nn(sh.name).includes('총재고'))return;
+      const hr=g.findIndex(r=>r&&r.some(x=>['품목','상품명','물품','구입품목'].includes(this.nn(x))));if(hr<0)return;
+      const H=g[hr].map(x=>this.nn(x));const idx=(n,from)=>{for(let i=from||0;i<H.length;i++)if(H[i]===n)return i;return-1;};
+      if(idx('구입품목')>=0){// 다이소 등: 날짜별 구입 기록
+        const cN=idx('구입품목'),cQ=idx('수량'),cP=idx('단가'),cD=idx('날짜');const cat=this.ensure(cfg,patch,sh.name,null);
+        for(let r=hr+1;r<g.length;r++){const row=g[r]||[];const n=XL.t(row[cN]);const q=cQ>=0?N(row[cQ]):null;if(!n||!q)continue;
+          const d=cD>=0?XL.date(row[cD],ym):null;const dd=d&&ymOf(d)===ym?d.slice(8):'01';
+          const id=this.item(cfg,patch,cat,n,cP>=0&&N(row[cP])!=null?{price:N(row[cP])}:{});const k=`d/${dd}/${id}/in`;ch[k]=num(ch[k])+q;recs++;}
+        return;}
+      const cN=[idx('품목'),idx('상품명'),idx('물품')].find(i=>i>=0);const cIn=idx('매입',cN+1);if(cIn<0)return;
+      const cS=idx('단위')>=0?idx('단위'):idx('규격');const cPI=idx('매입단가(포함가)'),cPU=idx('공급가(부가세제외)'),cP=idx('단가');
+      const c0=idx('전월수량');const cr0=idx('재고',cN+1);const cC=c0>=0?c0:(cr0>=0&&cr0<cIn?cr0:-1);
+      const cUse=idx('사용',cIn+1)>=0?idx('사용',cIn+1):idx('파손',cIn+1);
+      let cE=-1;for(let i=Math.max(cIn,cUse)+1;i<H.length;i++)if(H[i]==='재고'||/^\d{1,2}월수량$/.test(H[i])){cE=i;break;}
+      let cat=this.ensure(cfg,patch,sh.name,null),prevNo=0;
+      for(let r=hr+1;r<g.length;r++){const row=g[r]||[];const n=XL.t(row[cN]);if(!n)continue;if(/합계/.test(this.nn(n)))break;
+        // 홀 시트: 번호가 No.1로 다시 시작하면 다음 묶음(후식·소모품)
+        const no=/^no\.?\s*(\d+)/i.exec(String(row[0]??'').trim());if(no){const v=+no[1];if(v===1&&prevNo>1)cat=this.ensure(cfg,patch,sh.name+' (후식·기타)',null);prevNo=v;}
+        const f={};if(cS>=0&&XL.t(row[cS]))f.spec=XL.t(row[cS]);
+        if(cPU>=0&&N(row[cPU])!=null){f.price=Math.round(N(row[cPU]));if(cP>=0&&N(row[cP])!=null){const vt=Math.round(N(row[cP])-f.price);if(vt>0)f.vat=vt;}}
+        else if(cPI>=0&&N(row[cPI])!=null)f.price=N(row[cPI]);else if(cP>=0&&N(row[cP])!=null)f.price=N(row[cP]);
+        const id=this.item(cfg,patch,cat,n.replace(/\n/g,' '),f);
+        const cr=cC>=0?N(row[cC]):null,inn=N(row[cIn]);let en=cE>=0?N(row[cE]):null;
+        if(cr!=null)ch['carryM/'+id]=cr;if(inn){ch[`d/01/${id}/in`]=inn;recs++;}
+        if(en==null&&(num(cr)||num(inn)))en=0;
+        // 엑셀에 적힌 사용(파손) 수량을 그대로 쓰고, 재고는 그달 재고조사(실사) 값으로 넣는다. 사용 칸이 없으면 이월+매입-재고로 계산
+        const ux=cUse>=0?N(row[cUse]):null;
+        if(en!=null)ch['count/'+id]=en;const use=ux!=null?ux:(en!=null?Math.round((num(cr)+num(inn)-en)*100)/100:0);if(use>0)ch[`d/${last}/${id}/use`]=use;}});
+    return{patch,docs:{['inv_'+ym]:ch},memo:null,info:`품목 ${Object.keys(cfg.items||{}).length}개 (새 품목 ${patch.newItems||0}개, 새 분류 ${patch.newCats||0}개), 매입 기록 ${recs}건. 이 엑셀은 날짜별 기록이 없어 한 달 매입은 1일에, 사용은 월말(${+last}일)에 모아서 넣습니다.`};},
   // 채개장: N월 시트 전체
   chae(sheets,ym){const y=ym.slice(0,4),docs={};let recs=0,firstCarry=false;
     sheets.forEach(sh=>{const m=/^(\d{1,2})월$/.exec(this.nn(sh.name));if(!m)return;const mym=`${y}-${pad(+m[1])}`,g=sh.grid;if(!g||g.length<4)return;const c0=(g[1]||[]).findIndex(x=>this.nn(x)==='채개장');if(c0<0)return;
@@ -1537,7 +1569,7 @@ const XL={
     return out;}
 };
 const Importer={
-  TYPES:{log:{l:'업무일지',stores:STORE_IDS},liquor:{l:'주류재고',stores:['pida']},inv:{l:'재고조사표',stores:['bojagi','market']},chae:{l:'채개장 재고표 (1년치 전체 시트)',stores:['bojagi']},cash:{l:'현금출납장',stores:STORE_IDS}},
+  TYPES:{log:{l:'업무일지',stores:STORE_IDS},liquor:{l:'주류재고',stores:['pida']},inv:{l:'재고조사표',stores:['pida','bojagi','market']},chae:{l:'채개장 재고표 (1년치 전체 시트)',stores:['bojagi']},cash:{l:'현금출납장',stores:STORE_IDS}},
   render(b){const now=addMonth(ymOf(today()),-1);const T=this.TYPES;
     b.innerHTML=`<div class="card"><h3>엑셀 등록</h3><p class="muted">기존에 쓰던 엑셀 파일을 올리면 웹 기록으로 자동 등록됩니다. 재고 엑셀은 품목과 단가까지 함께 등록되므로 품목을 따로 입력할 필요가 없습니다. 같은 자리에 이미 기록이 있으면 엑셀 내용으로 바뀌며, 바뀌기 전 내용은 변경이력에 남습니다.</p>
       <div class="grid"><div class="f"><label>엑셀 종류</label><select id="xT">${Object.entries(T).map(([k,v])=>`<option value="${k}">${v.l}</option>`).join('')}</select></div><div class="f"><label>사업장</label><select id="xS"></select></div><div class="f"><label>해당 월</label><input type="month" id="xM" value="${now}"></div><div class="f"><label>엑셀 파일 (.xlsx)</label><input type="file" id="xF" accept=".xlsx,.xls"></div></div>
@@ -1550,7 +1582,7 @@ const Importer={
       }catch(e){console.error(e);o.innerHTML=`<div class="note bad">내용을 해석하지 못했습니다: ${esc(e.message||e)}</div>`;}
       finally{btn.disabled=false;btn.textContent='내용 확인';o.scrollIntoView({block:'nearest',behavior:'smooth'});}};},
   async ledger(o,type,sid,ym,sheets){const path=`stores/${sid}/config/${type}`;const hasCfg=type==='liquor'||type==='inv';const cfg=hasCfg?((await DB.get(path))||{cats:[],items:{}}):null;if(cfg){cfg.cats=cfg.cats||[];cfg.items=cfg.items||{};}
-    const res=XLI[type](sheets,ym,cfg);const n=Object.values(res.docs).reduce((a,d)=>a+Object.keys(d).length,0);
+    const res=type==='inv'&&sid==='pida'?XLI.invMonth(sheets,ym,cfg):XLI[type](sheets,ym,cfg);const n=Object.values(res.docs).reduce((a,d)=>a+Object.keys(d).length,0);
     if(!n&&!(res.patch&&res.patch.newItems)){o.innerHTML='<div class="note bad">등록할 내용을 찾지 못했습니다. 엑셀 종류와 월이 파일과 맞는지 확인해 주세요.</div>';return;}
     o.innerHTML=`<div class="card"><h3>${STORES[sid].name} · ${this.TYPES[type].l} 확인</h3><p>${esc(res.info)}</p><p class="muted">대상: ${Object.keys(res.docs).filter(k=>Object.keys(res.docs[k]).length).map(k=>esc(Hist.docLabel(k))).join(', ')}</p><div class="row"><button class="btn acc" id="xDo">이대로 등록</button></div></div>`;
     $('#xDo',o).onclick=async()=>{const btn=$('#xDo',o);btn.disabled=true;btn.textContent='등록 중…';try{
